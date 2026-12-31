@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="theme-color" content="#000000">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="QRnhanh">
+    <title>QRnhanh</title>
+    <!-- Sử dụng jsQR gọn nhẹ, giải mã trực tiếp trên Canvas không bị kẹt khung hình iOS -->
+    <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            -webkit-tap-highlight-color: transparent;
+        }
+        body {
+            background-color: #000000;
+            color: #ffffff;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            height: 100dvh;
+            overflow: hidden;
+            padding: 20px;
+        }
+        h2 {
+            margin-bottom: 16px;
+            font-size: 1.15rem;
+            font-weight: 600;
+            color: #f3f4f6;
+            text-align: center;
+        }
+        .camera-wrapper {
+            position: relative;
+            width: 100%;
+            max-width: 340px;
+            aspect-ratio: 1 / 1;
+            border-radius: 24px;
+            overflow: hidden;
+            background: #111827;
+            box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.18);
+        }
+        video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
+        }
+        .scan-guide {
+            position: absolute;
+            inset: 42px;
+            border: 2px solid rgba(74, 222, 128, 0.85);
+            border-radius: 18px;
+            box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.42);
+            pointer-events: none;
+        }
+        .controls-overlay {
+            position: absolute;
+            bottom: 14px;
+            right: 14px;
+            display: flex;
+            gap: 10px;
+            z-index: 20;
+        }
+        .icon-btn {
+            width: 44px;
+            height: 44px;
+            border-radius: 50%;
+            border: 1px solid rgba(255, 255, 255, 0.25);
+            background-color: rgba(17, 24, 39, 0.78);
+            color: #f3f4f6;
+            font-size: 1.15rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            backdrop-filter: blur(6px);
+            -webkit-backdrop-filter: blur(6px);
+        }
+        .icon-btn.active {
+            background-color: #facc15;
+            color: #000000;
+            border-color: #facc15;
+        }
+        #flash-btn {
+            display: none;
+        }
+        #status {
+            margin-top: 16px;
+            font-size: 0.95rem;
+            color: #9ca3af;
+            text-align: center;
+            min-height: 24px;
+            padding: 0 12px;
+        }
+        .actions-row {
+            margin-top: 14px;
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+            justify-content: center;
+        }
+        .action-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            background-color: #1f2937;
+            color: #f9fafb;
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            padding: 12px 18px;
+            border-radius: 14px;
+            font-size: 0.92rem;
+            font-weight: 500;
+            cursor: pointer;
+        }
+        .action-btn.primary {
+            background-color: #2563eb;
+            border-color: #3b82f6;
+            display: none;
+        }
+    </style>
+</head>
+<body>
+
+    <h2>Hướng camera vào mã QR</h2>
+
+    <div class="camera-wrapper">
+        <video id="video" playsinline webkit-playsinline autoplay muted></video>
+        <div class="scan-guide"></div>
+        <div class="controls-overlay">
+            <button id="sound-btn" class="icon-btn active" type="button" aria-label="Âm thanh">🔊</button>
+            <button id="flash-btn" class="icon-btn" type="button" aria-label="Đèn Flash">⚡</button>
+        </div>
+    </div>
+
+    <div id="status">Đang khởi động camera...</div>
+
+    <div class="actions-row">
+        <button id="start-cam-btn" class="action-btn primary" type="button">📷 Bật Camera</button>
+        <label for="qr-file-input" class="action-btn">
+            <span>🖼️</span>
+            <span>Chọn ảnh QR từ thư viện</span>
+        </label>
+    </div>
+    <input type="file" id="qr-file-input" accept="image/*" style="display: none;">
+
+    <script>
+        (function setupPWA() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512;
+            canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+
+            ctx.fillStyle = '#0f172a';
+            ctx.fillRect(0, 0, 512, 512);
+
+            ctx.strokeStyle = '#38bdf8';
+            ctx.lineWidth = 28;
+            ctx.lineCap = 'round';
+            const pad = 96;
+            const len = 80;
+
+            ctx.beginPath();
+            ctx.moveTo(pad, pad + len); ctx.lineTo(pad, pad); ctx.lineTo(pad + len, pad);
+            ctx.moveTo(512 - pad - len, pad); ctx.lineTo(512 - pad, pad); ctx.lineTo(512 - pad, pad + len);
+            ctx.moveTo(pad, 512 - pad - len); ctx.lineTo(pad, 512 - pad); ctx.lineTo(pad + len, 512 - pad);
+            ctx.moveTo(512 - pad - len, 512 - pad); ctx.lineTo(512 - pad, 512 - pad); ctx.lineTo(512 - pad, 512 - pad - len);
+            ctx.stroke();
+
+            ctx.fillStyle = '#4ade80';
+            ctx.fillRect(156, 156, 76, 76);
+            ctx.fillRect(280, 156, 76, 76);
+            ctx.fillRect(156, 280, 76, 76);
+            ctx.fillRect(280, 280, 34, 34);
+            ctx.fillRect(322, 322, 34, 34);
+
+            const iconDataUrl = canvas.toDataURL('image/png');
+
+            const appleIcon = document.createElement('link');
+            appleIcon.rel = 'apple-touch-icon';
+            appleIcon.href = iconDataUrl;
+            document.head.appendChild(appleIcon);
+
+            const manifest = {
+                name: "QRnhanh",
+                short_name: "QRnhanh",
+                start_url: window.location.href,
+                display: "standalone",
+                background_color: "#000000",
+                theme_color: "#000000",
+                orientation: "portrait",
+                icons: [{
+                    src: iconDataUrl,
+                    sizes: "512x512",
+                    type: "image/png",
+                    purpose: "any maskable"
+                }]
+            };
+
+            const manifestBlob = new Blob([JSON.stringify(manifest)], { type: 'application/json' });
+            const manifestLink = document.createElement('link');
+            manifestLink.rel = 'manifest';
+            manifestLink.href = URL.createObjectURL(manifestBlob);
+            document.head.appendChild(manifestLink);
+        })();
+
+        // Âm thanh Web Audio API cho iOS
+        let audioCtx = null;
+        let isSoundEnabled = true;
+
+        function unlockAudio() {
+            if (!audioCtx) {
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                if (AudioContext) audioCtx = new AudioContext();
+            }
+            if (audioCtx && audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+        }
+
+        ['touchstart', 'touchend', 'click'].forEach(evt => {
+            document.addEventListener(evt, unlockAudio, { once: true, passive: true });
+        });
+
+        function playBeep() {
+            if (!isSoundEnabled) return;
+            try {
+                unlockAudio();
+                if (!audioCtx) return;
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(1046.5, audioCtx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(1318.5, audioCtx.currentTime + 0.08);
+                gain.gain.setValueAtTime(0.01, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.35, audioCtx.currentTime + 0.02);
+                gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.16);
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start(audioCtx.currentTime);
+                osc.stop(audioCtx.currentTime + 0.17);
+            } catch (e) {}
+        }
+
+        const soundBtn = document.getElementById('sound-btn');
+        soundBtn.addEventListener('click', () => {
+            unlockAudio();
+            isSoundEnabled = !isSoundEnabled;
+            soundBtn.innerText = isSoundEnabled ? '🔊' : '🔇';
+            soundBtn.classList.toggle('active', isSoundEnabled);
+            if (isSoundEnabled) playBeep();
+        });
+
+        const video = document.getElementById('video');
+        const statusEl = document.getElementById('status');
+        const flashBtn = document.getElementById('flash-btn');
+        const startCamBtn = document.getElementById('start-cam-btn');
+        const fileInput = document.getElementById('qr-file-input');
+
+        const scanCanvas = document.createElement('canvas');
+        const scanCtx = scanCanvas.getContext('2d', { willReadFrequently: true });
+
+        let isRedirecting = false;
+        let isFlashOn = false;
+        let currentStream = null;
+        let animFrameId = null;
+
+        function normalizeUrl(raw) {
+            const trimmed = raw.trim();
+            if (/^https?:\/\//i.test(trimmed)) return trimmed;
+            if (/^www\./i.test(trimmed)) return 'https://' + trimmed;
+            return null;
+        }
+
+        function handleDecoded(rawText) {
+            if (isRedirecting || !rawText) return;
+            const targetUrl = normalizeUrl(rawText);
+
+            if (targetUrl) {
+                isRedirecting = true;
+                playBeep();
+                if (navigator.vibrate) navigator.vibrate(100);
+                statusEl.style.color = "#4ade80";
+                statusEl.innerText = "Đang mở liên kết...";
+
+                setTimeout(() => {
+                    stopCamera();
+                    window.location.href = targetUrl;
+                }, 180);
+            } else {
+                statusEl.style.color = "#f87171";
+                statusEl.innerText = "Không phải link web: " + rawText.slice(0, 35);
+                setTimeout(() => {
+                    if (!isRedirecting) {
+                        statusEl.style.color = "#9ca3af";
+                        statusEl.innerText = "Sẵn sàng quét...";
+                    }
+                }, 2200);
+            }
+        }
+
+        function tickScan() {
+            if (isRedirecting) return;
+
+            if (video.readyState >= video.HAVE_CURRENT_DATA && video.videoWidth > 0 && typeof jsQR === 'function') {
+                // Giảm độ phân giải xuống tối đa 640px để iPhone giải mã cực nhanh và nét
+                const scale = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
+                const w = Math.floor(video.videoWidth * scale);
+                const h = Math.floor(video.videoHeight * scale);
+
+                if (scanCanvas.width !== w || scanCanvas.height !== h) {
+                    scanCanvas.width = w;
+                    scanCanvas.height = h;
+                }
+
+                scanCtx.drawImage(video, 0, 0, w, h);
+                const imageData = scanCtx.getImageData(0, 0, w, h);
+                const code = jsQR(imageData.data, w, h, {
+                    inversionAttempts: "attemptBoth"
+                });
+
+                if (code && code.data) {
+                    handleDecoded(code.data);
+                    return;
+                }
+            }
+
+            animFrameId = requestAnimationFrame(tickScan);
+        }
+
+        function stopCamera() {
+            if (animFrameId) {
+                cancelAnimationFrame(animFrameId);
+                animFrameId = null;
+            }
+            if (currentStream) {
+                currentStream.getTracks().forEach(track => track.stop());
+                currentStream = null;
+            }
+        }
+
+        function setupFlash(track) {
+            try {
+                if (!track || typeof track.getCapabilities !== 'function') return;
+                const caps = track.getCapabilities();
+                if (caps && caps.torch) {
+                    flashBtn.style.display = 'flex';
+                    flashBtn.onclick = async () => {
+                        try {
+                            isFlashOn = !isFlashOn;
+                            await track.applyConstraints({ advanced: [{ torch: isFlashOn }] });
+                            flashBtn.classList.toggle('active', isFlashOn);
+                        } catch (e) {
+                            statusEl.style.color = "#f87171";
+                            statusEl.innerText = "Safari chưa hỗ trợ bật đèn flash trực tiếp.";
+                        }
+                    };
+                }
+            } catch (e) {}
+        }
+
+        async function startCamera() {
+            stopCamera();
+            startCamBtn.style.display = 'none';
+            statusEl.style.color = "#9ca3af";
+            statusEl.innerText = "Đang mở camera sau...";
+
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                statusEl.style.color = "#f87171";
+                statusEl.innerText = "Trình duyệt chặn camera (cần mở qua HTTPS).";
+                return;
+            }
+
+            try {
+                // Yêu cầu độ phân giải HD để lấy nét mã QR nhỏ tốt hơn trên iPhone
+                const constraints = {
+                    audio: false,
+                    video: {
+                        facingMode: { ideal: "environment" },
+                        width: { ideal: 1280 },
+                        height: { ideal: 720 }
+                    }
+                };
+
+                const stream = await navigator.mediaDevices.getUserMedia(constraints);
+                currentStream = stream;
+                video.srcObject = stream;
+                video.setAttribute('playsinline', true);
+                await video.play();
+
+                const track = stream.getVideoTracks()[0];
+                setupFlash(track);
+
+                statusEl.style.color = "#9ca3af";
+                statusEl.innerText = "Sẵn sàng quét...";
+                animFrameId = requestAnimationFrame(tickScan);
+            } catch (err) {
+                statusEl.style.color = "#f87171";
+                statusEl.innerText = "Không mở được camera. Bấm 'Bật Camera' hoặc chọn ảnh bên dưới.";
+                startCamBtn.style.display = 'inline-flex';
+            }
+        }
+
+        startCamBtn.addEventListener('click', () => {
+            unlockAudio();
+            startCamera();
+        });
+
+        // Xử lý quét ảnh từ Thư viện iPhone (hỗ trợ cả ảnh độ phân giải cao / ảnh chụp màn hình)
+        fileInput.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            unlockAudio();
+            statusEl.style.color = "#38bdf8";
+            statusEl.innerText = "Đang phân tích ảnh QR...";
+
+            const reader = new FileReader();
+            reader.onload = function(event) {
+                const img = new Image();
+                img.onload = function() {
+                    if (typeof jsQR !== 'function') {
+                        statusEl.style.color = "#f87171";
+                        statusEl.innerText = "Lỗi tải bộ giải mã. Vui lòng tải lại trang.";
+                        return;
+                    }
+
+                    // Thử giải mã ở nhiều kích thước khác nhau để bắt dính cả QR nhỏ trong ảnh chụp màn hình
+                    const sizes = [1000, 1600, 600];
+                    let foundCode = null;
+
+                    for (let maxDim of sizes) {
+                        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+                        const w = Math.floor(img.width * scale);
+                        const h = Math.floor(img.height * scale);
+
+                        const tempCanvas = document.createElement('canvas');
+                        tempCanvas.width = w;
+                        tempCanvas.height = h;
+                        const tempCtx = tempCanvas.getContext('2d');
+                        tempCtx.drawImage(img, 0, 0, w, h);
+
+                        const imgData = tempCtx.getImageData(0, 0, w, h);
+                        const code = jsQR(imgData.data, w, h, {
+                            inversionAttempts: "attemptBoth"
+                        });
+
+                        if (code && code.data) {
+                            foundCode = code.data;
+                            break;
+                        }
+                    }
+
+                    if (foundCode) {
+                        handleDecoded(foundCode);
+                    } else {
+                        statusEl.style.color = "#f87171";
+                        statusEl.innerText = "Không tìm thấy mã QR rõ nét trong ảnh này!";
+                        setTimeout(() => {
+                            if (!isRedirecting) {
+                                statusEl.style.color = "#9ca3af";
+                                statusEl.innerText = "Sẵn sàng quét...";
+                            }
+                        }, 2500);
+                    }
+                };
+                img.src = event.target.result;
+            };
+            reader.readAsDataURL(file);
+            fileInput.value = "";
+        });
+
+        window.addEventListener('load', startCamera);
+    </script>
+</body>
+</html>
